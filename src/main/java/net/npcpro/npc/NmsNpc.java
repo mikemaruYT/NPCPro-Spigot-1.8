@@ -30,6 +30,7 @@ public final class NmsNpc {
     private final String profileName;
     private final String teamName;
     private final String nameColor;
+    private boolean tabListVisible;
     private double x;
     private double y;
     private double z;
@@ -43,7 +44,8 @@ public final class NmsNpc {
     private boolean removed;
 
     private NmsNpc(Object entity, Object world, Object dummyNetworkManager, String profileName,
-                   Location location, int id, String displayName, double entityTrackRange) {
+                   Location location, int id, String displayName, boolean tabListVisible,
+                   double entityTrackRange) {
         this.handle = entity;
         this.worldHandle = world;
         this.dummyNetworkManager = dummyNetworkManager;
@@ -57,6 +59,7 @@ public final class NmsNpc {
         this.entityTrackRange = entityTrackRange > 0.0D ? entityTrackRange : 512.0D;
         this.teamName = "npcpro" + Integer.toString(id, 36);
         this.nameColor = firstColor(displayName);
+        this.tabListVisible = tabListVisible;
     }
 
     public Object handle() { return handle; }
@@ -83,7 +86,7 @@ public final class NmsNpc {
     public static NmsNpc create(Location location, int id, String displayName,
                                 SkinService.Skin skin, ItemStack hand, ItemStack helmet,
                                 ItemStack chest, ItemStack legs, ItemStack boots,
-                                JavaPlugin plugin) throws Exception {
+                                boolean tabListVisible, JavaPlugin plugin) throws Exception {
         if (location == null || location.getWorld() == null) {
             throw new IllegalArgumentException("NPC location or world is null");
         }
@@ -128,7 +131,7 @@ public final class NmsNpc {
 
         double trackingRange = resolveTrackingRange(world, entity);
         NmsNpc npc = new NmsNpc(entity, world, dummyNetworkManager, profileName,
-                location, id, displayName, trackingRange);
+                location, id, displayName, tabListVisible, trackingRange);
         // Populate PlayerInventory before the tracker creates the initial spawn packet,
         // so the first equipment packets already contain the configured items.
         npc.writeEquipment(hand, helmet, chest, legs, boots);
@@ -279,6 +282,8 @@ public final class NmsNpc {
         profileTokens.put(viewerId, token);
         try {
             send(viewer, playerInfoPacket(handle, "ADD_PLAYER"));
+            // Keep the profile entry indefinitely when tab-list visibility is enabled.
+            if (tabListVisible) return;
             Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
                 @Override public void run() {
                     Integer current = profileTokens.get(viewerId);
@@ -297,6 +302,25 @@ public final class NmsNpc {
             removeNameTeam(viewer);
             plugin.getLogger().warning("Could not prepare NPC profile " + profileName
                     + " for " + viewer.getName() + ": " + ex.getMessage());
+        }
+    }
+
+    /** Toggle persistent tab-list membership for viewers currently in profile range. */
+    public void setTabListVisible(boolean visible, JavaPlugin plugin) {
+        if (removed || tabListVisible == visible) return;
+        tabListVisible = visible;
+        for (Player viewer : bukkitWorld.getPlayers()) {
+            if (!viewer.isOnline() || !inProfileRange(viewer)) continue;
+            UUID viewerId = viewer.getUniqueId();
+            if (profileEntries.remove(viewerId)) {
+                invalidateProfileToken(viewerId);
+                try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
+                catch (Exception ex) {
+                    plugin.getLogger().fine("Could not refresh NPC tab-list entry for "
+                            + viewer.getName() + ": " + ex.getMessage());
+                }
+            }
+            if (visible) sendProfileAdd(viewer, plugin);
         }
     }
 

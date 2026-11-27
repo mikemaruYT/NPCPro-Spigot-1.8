@@ -232,6 +232,14 @@ public final class NpcManager implements Listener {
         return true;
     }
 
+    public void setTabListVisible(NpcData npc, boolean visible) {
+        if (npc == null || npc.tabListVisible == visible) return;
+        npc.tabListVisible = visible;
+        NmsNpc entity = live.get(npc.id);
+        if (entity != null) entity.setTabListVisible(visible, plugin);
+        save();
+    }
+
     public void rename(NpcData npc, String name) {
         if (npc == null || name == null || name.trim().isEmpty()) return;
         npc.name = name;
@@ -485,7 +493,8 @@ public final class NpcManager implements Listener {
         try {
             String visibleName = expand(npc.name);
             NmsNpc entity = NmsNpc.create(location, npc.id, visibleName, skins.get(npc.id),
-                    npc.hand, npc.helmet, npc.chestplate, npc.leggings, npc.boots, plugin);
+                    npc.hand, npc.helmet, npc.chestplate, npc.leggings, npc.boots,
+                    npc.tabListVisible, plugin);
             live.put(npc.id, entity);
             spawnRetryAfter.remove(npc.id);
             spawnFailureLogged.remove(npc.id);
@@ -590,6 +599,7 @@ public final class NpcManager implements Listener {
                 if (entry == null) throw new IllegalArgumentException("NPC entry is not a section");
                 NpcData npc = new NpcData(id, entry.getString("name", "NPC"));
                 npc.skin = entry.getString("skin");
+                npc.tabListVisible = entry.getBoolean("tablist", false);
                 npc.world = entry.getString("world");
                 npc.x = entry.getDouble("x");
                 npc.y = entry.getDouble("y");
@@ -642,6 +652,7 @@ public final class NpcManager implements Listener {
                 String path = "npcs." + npc.id + ".";
                 yaml.set(path + "name", npc.name);
                 yaml.set(path + "skin", npc.skin);
+                yaml.set(path + "tablist", npc.tabListVisible);
                 yaml.set(path + "world", npc.world);
                 yaml.set(path + "x", npc.x);
                 yaml.set(path + "y", npc.y);

@@ -11,6 +11,8 @@ public class NpcData {
     public int id;
     public String name;
     public String skin;
+    /** Whether this NPC keeps a player-info entry in viewers' tab lists. */
+    public boolean tabListVisible = false;
     public String world;
     public double x, y, z;
     public float yaw, pitch;
