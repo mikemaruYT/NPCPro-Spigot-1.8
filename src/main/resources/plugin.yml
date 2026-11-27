@@ -1,0 +1,14 @@
+name: NPCPro
+version: 1.0.0
+main: net.npcpro.NPCPro
+author: Tarte
+softdepend: [PlaceholderAPI]
+commands:
+  npc:
+    description: NPC administration command
+    usage: /npc
+    permission: npcpro.admin
+permissions:
+  npcpro.admin:
+    description: Allows management of NPCPro NPCs
+    default: op
