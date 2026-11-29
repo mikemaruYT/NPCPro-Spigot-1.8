@@ -39,6 +39,12 @@ public final class NmsNpc {
     private final double entityTrackRange;
     private final Set<UUID> nearbyViewers = Collections.synchronizedSet(new HashSet<UUID>());
     private final Set<UUID> profileEntries = Collections.synchronizedSet(new HashSet<UUID>());
+    // Remembers that the client has already received this NPC's profile. OFF-mode
+    // removes it from the visible tab list, but must not add it again on every move.
+    private final Set<UUID> profilePrepared = Collections.synchronizedSet(new HashSet<UUID>());
+    // Applying a scoreboard team on every movement causes needless team packets and
+    // flicker when another plugin also refreshes the viewer's scoreboard.
+    private final Set<UUID> nameTeamViewers = Collections.synchronizedSet(new HashSet<UUID>());
     private final java.util.Map<UUID, Integer> profileTokens = new java.util.HashMap<UUID, Integer>();
     private int nextProfileToken;
     private boolean removed;
@@ -268,10 +274,17 @@ public final class NmsNpc {
     public void show(final Player viewer, final JavaPlugin plugin) {
         if (removed || viewer == null || !viewer.isOnline() || !viewer.getWorld().equals(bukkitWorld)
                 || !inProfileRange(viewer)) return;
-        applyNameTeam(viewer);
-        // Consult EntityTrackerEntry rather than a cached viewer flag: the tracker
-        // can untrack a player when chunk visibility changes without a Bukkit move.
-        if (!isTrackerViewer(viewer)) sendProfileAdd(viewer, plugin);
+        UUID viewerId = viewer.getUniqueId();
+        // Set up the name team once per viewer/NPC visibility session. Re-sending
+        // scoreboard team updates on every PlayerMoveEvent makes colored names flicker
+        // and can fight plugins which maintain their own scoreboard teams.
+        if (nameTeamViewers.add(viewerId)) applyNameTeam(viewer);
+        // OFF mode still needs one short profile preparation for the skin, but after
+        // that the profile must never be re-added just because the viewer moved.
+        if (!isTrackerViewer(viewer)
+                && (tabListVisible || !profilePrepared.contains(viewerId))) {
+            sendProfileAdd(viewer, plugin);
+        }
     }
 
     private void sendProfileAdd(final Player viewer, final JavaPlugin plugin) {
@@ -282,6 +295,7 @@ public final class NmsNpc {
         profileTokens.put(viewerId, token);
         try {
             send(viewer, playerInfoPacket(handle, "ADD_PLAYER"));
+            profilePrepared.add(viewerId);
             // Keep the profile entry indefinitely when tab-list visibility is enabled.
             if (tabListVisible) return;
             Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
@@ -294,10 +308,11 @@ public final class NmsNpc {
                     try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
                     catch (Exception ignored) { }
                 }
-            }, 40L);
+            }, 1L);
         } catch (Exception ex) {
             nearbyViewers.remove(viewerId);
             profileEntries.remove(viewerId);
+            profilePrepared.remove(viewerId);
             invalidateProfileToken(viewerId);
             removeNameTeam(viewer);
             plugin.getLogger().warning("Could not prepare NPC profile " + profileName
@@ -320,7 +335,13 @@ public final class NmsNpc {
                             + viewer.getName() + ": " + ex.getMessage());
                 }
             }
-            if (visible) sendProfileAdd(viewer, plugin);
+            if (visible) {
+                profilePrepared.remove(viewerId);
+                sendProfileAdd(viewer, plugin);
+            } else {
+                // OFF is authoritative: suppress future movement-triggered ADD packets.
+                profilePrepared.add(viewerId);
+            }
         }
     }
 
@@ -336,7 +357,10 @@ public final class NmsNpc {
             try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
             catch (Exception ignored) { }
         }
-        applyNameTeam(viewer);
+        // Respawn/world resync can clear the client's profile cache, so allow one
+        // fresh preparation. In OFF mode it is removed on the next server tick.
+        profilePrepared.remove(viewerId);
+        if (nameTeamViewers.add(viewerId)) applyNameTeam(viewer);
         sendProfileAdd(viewer, plugin);
         try {
             syncTrackerViewer(viewer, true);
@@ -411,6 +435,7 @@ public final class NmsNpc {
             try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
             catch (Exception ignored) { }
         }
+        profilePrepared.remove(id);
         removeNameTeam(viewer);
     }
 
@@ -427,6 +452,7 @@ public final class NmsNpc {
             try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
             catch (Exception ignored) { }
         }
+        profilePrepared.remove(id);
         removeNameTeam(viewer);
     }
 
@@ -494,6 +520,8 @@ public final class NmsNpc {
     public void forgetViewer(UUID viewerId) {
         nearbyViewers.remove(viewerId);
         profileEntries.remove(viewerId);
+        profilePrepared.remove(viewerId);
+        nameTeamViewers.remove(viewerId);
         invalidateProfileToken(viewerId);
     }
 
@@ -797,16 +825,20 @@ public final class NmsNpc {
     private void applyNameTeam(Player viewer) {
         try {
             Scoreboard scoreboard = viewer.getScoreboard();
+            Team current = scoreboard.getEntryTeam(profileName);
+            // Do not steal an entry owned by another plugin's scoreboard team.
+            if (current != null && !current.getName().equals(teamName)) return;
             Team team = scoreboard.getTeam(teamName);
             if (team == null) team = scoreboard.registerNewTeam(teamName);
-            team.setPrefix(nameColor);
-            Team current = scoreboard.getEntryTeam(profileName);
-            if (current != null && !current.getName().equals(teamName)) return;
-            team.addEntry(profileName);
+            // Bukkit broadcasts a team-info packet when the prefix is set. Avoid
+            // sending it repeatedly when the value is already correct.
+            if (!nameColor.equals(team.getPrefix())) team.setPrefix(nameColor);
+            if (!team.getEntries().contains(profileName)) team.addEntry(profileName);
         } catch (Exception ignored) { }
     }
 
     private void removeNameTeam(Player viewer) {
+        nameTeamViewers.remove(viewer.getUniqueId());
         try {
             Scoreboard scoreboard = viewer.getScoreboard();
             Team team = scoreboard.getTeam(teamName);
