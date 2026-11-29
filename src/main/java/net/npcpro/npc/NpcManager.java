@@ -274,6 +274,10 @@ public final class NpcManager implements Listener {
             skins.remove(npc.id);
             rebuild(npc);
         } else {
+            if (npc.skin.toLowerCase(Locale.ROOT).endsWith(".png") && !npc.skin.startsWith("file:")) {
+                npc.skin = "file:" + npc.skin;
+                save();
+            }
             resolveSkin(npc, token);
         }
     }
@@ -287,8 +291,10 @@ public final class NpcManager implements Listener {
 
     private void resolveSkin(final NpcData npc, int token) {
         if (npc.skin == null || npc.skin.trim().isEmpty()) return;
-        final String account = expand(npc.skin).trim();
-        if (account.isEmpty() || (account.contains("%")
+        final String storedExpression = npc.skin.trim();
+        final boolean localFile = storedExpression.regionMatches(true, 0, "file:", 0, 5);
+        final String account = localFile ? storedExpression.substring(5).trim() : expand(storedExpression).trim();
+        if (account.isEmpty() || (!localFile && account.contains("%")
                 && (!plugin.hasPlaceholderApi() || Bukkit.getOnlinePlayers().isEmpty()))) return;
 
         String previous = lastSkinExpressions.get(npc.id);
@@ -296,6 +302,38 @@ public final class NpcManager implements Listener {
         if (previous != null) token = nextSkinToken(npc.id);
         lastSkinExpressions.put(npc.id, account.toLowerCase(Locale.ROOT));
         final int requestToken = token;
+
+
+        if (localFile) {
+            final File skinsFolder = new File(plugin.getDataFolder(), "skins");
+            final File requested = new File(skinsFolder, account);
+            try {
+                if (!account.matches("[A-Za-z0-9._-]{1,64}\\.png")
+                        || (!skinsFolder.exists() && !skinsFolder.mkdirs())
+                        || !requested.getCanonicalFile().getParentFile().equals(skinsFolder.getCanonicalFile())
+                        || !requested.isFile()) {
+                    plugin.getLogger().warning("Invalid or missing NPC skin file: " + account);
+                    return;
+                }
+            } catch (IOException ex) {
+                plugin.getLogger().warning("Could not validate NPC skin file: " + ex.getMessage());
+                return;
+            }
+            plugin.getSkinService().requestFile(requested, new java.util.function.Consumer<SkinService.Skin>() {
+                @Override public void accept(SkinService.Skin skin) {
+                    if (!data.containsKey(npc.id)) return;
+                    Integer currentToken = skinTokens.get(npc.id);
+                    if (currentToken == null || currentToken.intValue() != requestToken) return;
+                    if (skin != null) {
+                        skins.put(npc.id, skin);
+                        rebuild(npc);
+                    } else {
+                        plugin.getLogger().warning("Could not apply PNG skin '" + requested.getName() + "' to NPC #" + npc.id);
+                    }
+                }
+            });
+            return;
+        }
 
         plugin.getSkinService().request(account, new java.util.function.Consumer<SkinService.Skin>() {
             @Override public void accept(SkinService.Skin skin) {

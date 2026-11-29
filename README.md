@@ -12,6 +12,11 @@ Standalone player-NPC plugin extracted from the NPC subsystem in the user's ASC 
 - `/npc create <name>` — create at the player's location and select it.
 - `/npc sel` — select the NPC being looked at.
 - `/npc skin <minecraft-name|placeholder|reset>` — apply/reset a Mojang skin.
+- `/npc skin <file.png>` — upload `plugins/NPCPro/skins/file.png` to MineSkin and apply its signed texture. PNGs must be 64x64 or 64x32 and no larger than 1 MB.
+
+### Local PNG skins
+
+Place PNG skin files in `plugins/NPCPro/skins/`. PNG upload requires a MineSkin API key configured in `plugins/NPCPro/config.yml` under `mineskin.api-key`. Get a key from [MineSkin account settings](https://account.mineskin.org/keys). Keep the key private. The NPC stores the filename reference and regenerates its signed texture after a restart.
 - `/npc rename <name>` — rename the selected NPC.
 - `/npc equip` — edit hand and armor equipment.
 - `/npc tphere` — move the selected NPC to the player's location and rotation.

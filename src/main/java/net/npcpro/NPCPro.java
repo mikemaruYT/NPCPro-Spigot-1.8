@@ -6,6 +6,7 @@ import net.npcpro.npc.NpcManager;
 import net.npcpro.npc.SkinService;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
+import java.io.File;
 
 /** Standalone NPCPro plugin containing the NPC implementation extracted from ASC. */
 public final class NPCPro extends JavaPlugin {
@@ -23,6 +24,11 @@ public final class NPCPro extends JavaPlugin {
             return;
         }
 
+        saveDefaultConfig();
+        File skinsFolder = new File(getDataFolder(), "skins");
+        if (!skinsFolder.exists() && !skinsFolder.mkdirs()) {
+            getLogger().warning("Could not create NPCPro/skins directory.");
+        }
         skinService = new SkinService(this);
         try {
             manager = new NpcManager(this);

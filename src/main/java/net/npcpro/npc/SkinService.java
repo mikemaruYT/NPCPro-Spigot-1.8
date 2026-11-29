@@ -10,6 +10,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -94,6 +99,112 @@ public final class SkinService {
             synchronized (SkinService.this) { callbacks = pending.remove(key); }
             dispatchAll(callbacks, null);
         }
+    }
+
+
+    /** Uploads a local PNG to MineSkin and obtains its signed texture property. */
+    public void requestFile(final File file, final Consumer<Skin> callback) {
+        if (callback == null) return;
+        if (closed || file == null) { dispatch(callback, null); return; }
+        try {
+            workers.execute(new Runnable() {
+                @Override public void run() {
+                    Skin result = null;
+                    try {
+                        result = uploadPng(file);
+                    } catch (Exception ex) {
+                        if (!closed) plugin.getLogger().warning("PNG skin upload failed: " + ex.getMessage());
+                    }
+                    dispatch(callback, result);
+                }
+            });
+        } catch (RuntimeException rejected) {
+            dispatch(callback, null);
+        }
+    }
+
+    private Skin uploadPng(File file) throws Exception {
+        if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".png"))
+            throw new IllegalArgumentException("Skin file must be a PNG in plugins/NPCPro/skins");
+        if (file.length() <= 0L || file.length() > 1024L * 1024L)
+            throw new IllegalArgumentException("PNG must be between 1 byte and 1 MB");
+        BufferedImage image = ImageIO.read(file);
+        if (image == null || !((image.getWidth() == 64 && image.getHeight() == 64)
+                || (image.getWidth() == 64 && image.getHeight() == 32)))
+            throw new IllegalArgumentException("Skin image must be a 64x64 or 64x32 PNG");
+        image.flush();
+
+        final String boundary = "----NPCPro" + Long.toHexString(System.nanoTime());
+        HttpURLConnection connection = (HttpURLConnection) new URL("https://api.mineskin.org/v2/generate").openConnection();
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(30000);
+        connection.setDoOutput(true);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("User-Agent", "NPCPro/1.1 (Spigot 1.8.8)");
+        connection.setRequestProperty("Accept", "application/json");
+        connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        String apiKey = plugin.getConfig().getString("mineskin.api-key", "").trim();
+        if (!apiKey.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+
+        try {
+            OutputStream out = connection.getOutputStream();
+            try {
+                writePart(out, boundary, "variant", "unknown");
+                writePart(out, boundary, "visibility", "private");
+                String header = "--" + boundary + "\r\n"
+                        + "Content-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n"
+                        + "Content-Type: image/png\r\n\r\n";
+                out.write(header.getBytes("UTF-8"));
+                FileInputStream input = new FileInputStream(file);
+                try {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = input.read(buffer)) != -1) out.write(buffer, 0, read);
+                } finally { input.close(); }
+                out.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+                out.flush();
+            } finally { out.close(); }
+
+            int status = connection.getResponseCode();
+            InputStream stream = status >= 200 && status < 300
+                    ? connection.getInputStream() : connection.getErrorStream();
+            if (stream == null) throw new IllegalStateException("MineSkin returned HTTP " + status);
+            String body;
+            BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
+            try {
+                StringBuilder json = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) json.append(line);
+                body = json.toString();
+            } finally { reader.close(); }
+            if (status < 200 || status >= 300)
+                throw new IllegalStateException("MineSkin HTTP " + status + ": " + body);
+            JsonObject root = parseObject(body);
+            JsonObject skinData = child(child(child(root, "skin"), "texture"), "data");
+            if (skinData == null || !skinData.has("value"))
+                throw new IllegalStateException("MineSkin response did not contain a signed skin");
+            String value = skinData.get("value").getAsString();
+            String signature = skinData.has("signature") && !skinData.get("signature").isJsonNull()
+                    ? skinData.get("signature").getAsString() : null;
+            if (value.isEmpty() || signature == null || signature.isEmpty())
+                throw new IllegalStateException("MineSkin response did not contain a signed texture");
+            return new Skin(value, signature);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private void writePart(OutputStream out, String boundary, String name, String value) throws Exception {
+        String part = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n"
+                + value + "\r\n";
+        out.write(part.getBytes("UTF-8"));
+    }
+
+    private JsonObject child(JsonObject object, String key) {
+        if (object == null || !object.has(key) || !object.get(key).isJsonObject()) return null;
+        return object.getAsJsonObject(key);
     }
 
     private void lookup(String key, String username) {

@@ -1,0 +1,4 @@
+mineskin:
+  # Create a key at https://account.mineskin.org/keys
+  # Keep this value private.
+  api-key: ""
