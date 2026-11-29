@@ -1,4 +1,4 @@
 mineskin:
   # Create a key at https://account.mineskin.org/keys
-  # Keep this value private.
+  # PNG skins are uploaded to MineSkin with public visibility. Keep this key private.
   api-key: ""
