@@ -145,7 +145,11 @@ public final class SkinService {
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
         String apiKey = plugin.getConfig().getString("mineskin.api-key", "").trim();
-        if (!apiKey.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+        if (apiKey.isEmpty()) {
+            connection.disconnect();
+            throw new IllegalStateException("Set mineskin.api-key in plugins/NPCPro/config.yml before uploading PNG skins");
+        }
+        connection.setRequestProperty("Authorization", "Bearer " + apiKey);
 
         try {
             OutputStream out = connection.getOutputStream();
