@@ -155,7 +155,7 @@ public final class SkinService {
             OutputStream out = connection.getOutputStream();
             try {
                 writePart(out, boundary, "variant", "unknown");
-                writePart(out, boundary, "visibility", "private");
+                writePart(out, boundary, "visibility", "public");
                 String header = "--" + boundary + "\r\n"
                         + "Content-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n"
                         + "Content-Type: image/png\r\n\r\n";
