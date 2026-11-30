@@ -58,8 +58,15 @@ public class EquipGui implements Listener {
         if(slot<0)return;
         ItemStack cursor=e.getCursor();ItemStack current=stored(d,slot);
         if(cursor==null||cursor.getType()==Material.AIR){
-            selectedSlots.put(p.getUniqueId(),slot);
-            p.sendMessage(Text.color("&8[&bNPCPro&8] &7Selected equipment slot. Click an item in your inventory to equip it."));
+            if(current!=null && e.getClick()==ClickType.LEFT){
+                manager.setEquipment(d,slot,null);
+                e.setCursor(current.clone());
+                selectedSlots.remove(p.getUniqueId());
+                refresh(top,d);
+            }else{
+                selectedSlots.put(p.getUniqueId(),slot);
+                p.sendMessage(Text.color("&8[&bNPCPro&8] &7Selected equipment slot. Click an item in your inventory to equip it."));
+            }
             return;
         }
         if(cursor!=null&&cursor.getType()!=Material.AIR){
