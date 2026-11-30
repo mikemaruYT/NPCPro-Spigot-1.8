@@ -40,7 +40,7 @@ public class EquipGui implements Listener {
                 ItemStack clicked=e.getCurrentItem();
                 if(clicked==null||clicked.getType()==Material.AIR)return;
                 ItemStack equipped=clicked.clone();
-                int amount=selectedSlot==0?clicked.getAmount():1;
+                int amount=selectedSlot==0?(e.getClick()==ClickType.RIGHT?1:clicked.getAmount()):1;
                 equipped.setAmount(amount);
                 ItemStack previous=stored(d,selectedSlot);
                 manager.setEquipment(d,selectedSlot,equipped);
