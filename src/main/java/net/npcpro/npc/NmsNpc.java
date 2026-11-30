@@ -862,10 +862,12 @@ public final class NmsNpc {
             char code = Character.toLowerCase(colored.charAt(i + 1));
             // Style codes such as bold/italic are formatting, not colors.
             if ("0123456789abcdef".indexOf(code) >= 0) {
-                formatting.append(ChatColor.COLOR_CHAR).append(code);
-                return formatting.toString();
+                return new StringBuilder().append(ChatColor.COLOR_CHAR).append(code)
+                        .append(formatting).toString();
             }
-            if ("klmnor".indexOf(code) >= 0) {
+            if (code == 'r') {
+                formatting.setLength(0);
+            } else if ("klmno".indexOf(code) >= 0) {
                 formatting.append(ChatColor.COLOR_CHAR).append(code);
             }
             i++;
