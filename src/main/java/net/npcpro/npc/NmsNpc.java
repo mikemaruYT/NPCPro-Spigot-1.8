@@ -278,7 +278,10 @@ public final class NmsNpc {
         // Set up the name team once per viewer/NPC visibility session. Re-sending
         // scoreboard team updates on every PlayerMoveEvent makes colored names flicker
         // and can fight plugins which maintain their own scoreboard teams.
-        if (nameTeamViewers.add(viewerId)) applyNameTeam(viewer);
+        nameTeamViewers.add(viewerId);
+        // Scoreboard plugins may replace a viewer's scoreboard while the NPC remains tracked.
+        // Re-apply the team idempotently so the NPC name color cannot silently revert to white.
+        applyNameTeam(viewer);
         // OFF mode still needs one short profile preparation for the skin, but after
         // that the profile must never be re-added just because the viewer moved.
         if (!isTrackerViewer(viewer)
@@ -852,15 +855,21 @@ public final class NmsNpc {
     private static String firstColor(String name) {
         if (name == null) return "";
         String colored = ChatColor.translateAlternateColorCodes('&', name);
+        StringBuilder formatting = new StringBuilder();
         for (int i = 0; i + 1 < colored.length(); i++) {
-            if (colored.charAt(i) == ChatColor.COLOR_CHAR) {
-                char code = Character.toLowerCase(colored.charAt(i + 1));
-                if ("0123456789abcdefklmnor".indexOf(code) >= 0) {
-                    return "" + ChatColor.COLOR_CHAR + code;
-                }
+            if (colored.charAt(i) != ChatColor.COLOR_CHAR) continue;
+            char code = Character.toLowerCase(colored.charAt(i + 1));
+            // Style codes such as bold/italic are formatting, not colors.
+            if ("0123456789abcdef".indexOf(code) >= 0) {
+                formatting.append(ChatColor.COLOR_CHAR).append(code);
+                return formatting.toString();
             }
+            if ("klmnor".indexOf(code) >= 0) {
+                formatting.append(ChatColor.COLOR_CHAR).append(code);
+            }
+            i++;
         }
-        return "";
+        return formatting.toString();
     }
 
     private static Object invoke(Object target, String name, Object... args) throws Exception {
