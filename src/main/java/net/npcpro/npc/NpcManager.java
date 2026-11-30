@@ -845,8 +845,17 @@ public final class NpcManager implements Listener {
                 if (!event.getWorld().isChunkLoaded(chunkX, chunkZ)) return;
                 Set<Integer> ids = chunkIndex.get(chunkKey(event.getWorld().getName(), chunkX, chunkZ));
                 if (ids == null || ids.isEmpty()) return;
-                for (Integer id : ids) {
-                    if (!live.containsKey(id) && queuedSpawnIds.add(id)) pendingSpawnIds.addLast(id);
+                for (Integer id : new ArrayList<Integer>(ids)) {
+                    NmsNpc existing = live.get(id);
+                    if (existing == null) {
+                        if (queuedSpawnIds.add(id)) pendingSpawnIds.addLast(id);
+                    } else {
+                        // A chunk can be reloaded while the server-side tracker still has
+                        // stale viewer state. Rebuild the client view after the chunk is ready.
+                        for (Player viewer : event.getWorld().getPlayers()) {
+                            existing.resyncViewer(viewer, plugin);
+                        }
+                    }
                 }
                 spawnBatch();
             }
