@@ -363,7 +363,8 @@ public final class NmsNpc {
         // Respawn/world resync can clear the client's profile cache, so allow one
         // fresh preparation. In OFF mode it is removed on the next server tick.
         profilePrepared.remove(viewerId);
-        if (nameTeamViewers.add(viewerId)) applyNameTeam(viewer);
+        nameTeamViewers.add(viewerId);
+        applyNameTeam(viewer);
         sendProfileAdd(viewer, plugin);
         try {
             syncTrackerViewer(viewer, true);
