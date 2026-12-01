@@ -55,6 +55,9 @@ public final class NmsNpc {
     // Prevent repeated reflective tracker updates when a viewer is inside the
     // profile-preparation radius but EntityTracker has not started tracking yet.
     private final java.util.Map<UUID, Long> trackerRetryAfter = new java.util.HashMap<UUID, Long>();
+    // PlayerChunkMap's watcher method is resolved once per NPC instead of scanning
+    // the NMS method table for every movement/reconciliation pass.
+    private Method playerChunkWatchMethod;
     private int nextProfileToken;
     private boolean removed;
 
@@ -516,23 +519,29 @@ public final class NmsNpc {
             Object viewerHandle = invoke(viewer, "getHandle");
             int chunkX = ((int) Math.floor(x)) >> 4;
             int chunkZ = ((int) Math.floor(z)) >> 4;
-            Method fallback = null;
-            for (Method method : playerChunkMap.getClass().getMethods()) {
-                Class<?>[] types = method.getParameterTypes();
-                if (types.length != 3 || !types[0].isAssignableFrom(viewerHandle.getClass())
-                        || types[1] != int.class || types[2] != int.class
-                        || (method.getReturnType() != boolean.class && method.getReturnType() != Boolean.class)) {
-                    continue;
+            Method watcherMethod = playerChunkWatchMethod;
+            if (watcherMethod == null) {
+                Method fallback = null;
+                for (Method method : playerChunkMap.getClass().getMethods()) {
+                    Class<?>[] types = method.getParameterTypes();
+                    if (types.length != 3 || !types[0].isAssignableFrom(viewerHandle.getClass())
+                            || types[1] != int.class || types[2] != int.class
+                            || (method.getReturnType() != boolean.class && method.getReturnType() != Boolean.class)) {
+                        continue;
+                    }
+                    if (method.getName().equals("isPlayerWatchingChunk") || method.getName().equals("a")) {
+                        watcherMethod = method;
+                        break;
+                    }
+                    if (fallback == null) fallback = method;
                 }
-                if (method.getName().equals("isPlayerWatchingChunk") || method.getName().equals("a")) {
-                    return Boolean.TRUE.equals(method.invoke(playerChunkMap, viewerHandle, chunkX, chunkZ));
+                if (watcherMethod == null) watcherMethod = fallback;
+                if (watcherMethod == null) {
+                    throw new NoSuchMethodException("PlayerChunkMap.isPlayerWatchingChunk(EntityPlayer, int, int)");
                 }
-                if (fallback == null) fallback = method;
+                playerChunkWatchMethod = watcherMethod;
             }
-            if (fallback != null) {
-                return Boolean.TRUE.equals(fallback.invoke(playerChunkMap, viewerHandle, chunkX, chunkZ));
-            }
-            throw new NoSuchMethodException("PlayerChunkMap.isPlayerWatchingChunk(EntityPlayer, int, int)");
+            return Boolean.TRUE.equals(watcherMethod.invoke(playerChunkMap, viewerHandle, chunkX, chunkZ));
         } catch (Exception ex) {
             if (!chunkWatchLookupWarningLogged) {
                 chunkWatchLookupWarningLogged = true;
