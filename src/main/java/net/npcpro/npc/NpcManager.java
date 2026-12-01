@@ -328,7 +328,21 @@ public final class NpcManager implements Listener {
                         skins.put(npc.id, skin);
                         rebuild(npc);
                     } else {
-                        plugin.getLogger().warning("Could not apply PNG skin '" + requested.getName() + "' to NPC #" + npc.id);
+                        plugin.getLogger().warning("Could not apply PNG skin '" + requested.getName()
+                                + "' to NPC #" + npc.id + "; retrying in about 30 seconds");
+                        // MineSkin/network failures are often temporary (rate limits,
+                        // timeouts or service errors). Retry without blocking the server
+                        // thread, and only while this exact skin request is still active.
+                        Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
+                            @Override public void run() {
+                                Integer active = skinTokens.get(npc.id);
+                                if (data.containsKey(npc.id) && active != null
+                                        && active.intValue() == requestToken) {
+                                    lastSkinExpressions.remove(npc.id);
+                                    resolveSkin(npc, requestToken);
+                                }
+                            }
+                        }, 620L);
                     }
                 }
             });
