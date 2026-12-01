@@ -214,12 +214,12 @@ public final class SkinService {
     private void lookup(String key, String username) {
         Skin result = null;
         try {
-            JsonObject user = parseObject(get("https://api.mojang.com/users/profiles/minecraft/" + username));
+            JsonObject user = parseObject(getWithRetry("https://api.mojang.com/users/profiles/minecraft/" + username));
             if (user == null || !user.has("id")) throw new IllegalStateException("Mojang returned no profile UUID");
             String uuid = user.get("id").getAsString();
             if (!uuid.matches("[0-9a-fA-F]{32}")) throw new IllegalStateException("Mojang returned an invalid UUID");
 
-            JsonObject profile = parseObject(get("https://sessionserver.mojang.com/session/minecraft/profile/" + uuid + "?unsigned=false"));
+            JsonObject profile = parseObject(getWithRetry("https://sessionserver.mojang.com/session/minecraft/profile/" + uuid + "?unsigned=false"));
             if (profile == null) throw new IllegalStateException("Session server returned an empty profile");
             JsonArray properties = profile.getAsJsonArray("properties");
             if (properties != null) {
@@ -256,6 +256,35 @@ public final class SkinService {
     private JsonObject parseObject(String json) {
         JsonElement element = new JsonParser().parse(json);
         return element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
+    }
+
+    /**
+     * Retries transient Mojang/network failures on the worker thread. Rate limits
+     * and server-side errors are temporary; invalid usernames and other 4xx
+     * responses are not retried.
+     */
+    private String getWithRetry(String address) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return get(address);
+            } catch (Exception ex) {
+                last = ex;
+                String message = ex.getMessage() == null ? "" : ex.getMessage();
+                boolean transientHttp = message.contains("HTTP 429")
+                        || message.contains("HTTP 500") || message.contains("HTTP 502")
+                        || message.contains("HTTP 503") || message.contains("HTTP 504");
+                boolean transientNetwork = ex instanceof java.io.IOException;
+                if ((!transientHttp && !transientNetwork) || attempt == 2) throw ex;
+                try {
+                    Thread.sleep(attempt == 0 ? 500L : 1500L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+        throw last == null ? new IllegalStateException("Skin lookup failed") : last;
     }
 
     private String get(String address) throws Exception {
