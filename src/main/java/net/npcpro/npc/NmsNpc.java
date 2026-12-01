@@ -430,7 +430,12 @@ public final class NmsNpc {
                 // profile, so explicitly prepare it before forcing tracker resync.
                 sendProfileAdd(viewer, plugin);
             }
-            syncTrackerViewer(viewer, trackerStateMismatch);
+            // Avoid calling EntityTrackerEntry.updatePlayer for every movement
+            // packet once both the client and server agree that the NPC is visible.
+            // Still retry while outside the tracker range so entering it is detected.
+            if (trackerStateMismatch || !trackerTracked) {
+                syncTrackerViewer(viewer, trackerStateMismatch);
+            }
         } catch (Exception ex) {
             plugin.getLogger().fine("Could not refresh tracker state for NPC " + profileName
                     + " and " + viewer.getName() + ": " + ex.getMessage());
