@@ -46,6 +46,9 @@ public final class NmsNpc {
     // flicker when another plugin also refreshes the viewer's scoreboard.
     private final Set<UUID> nameTeamViewers = Collections.synchronizedSet(new HashSet<UUID>());
     private final java.util.Map<UUID, Integer> profileTokens = new java.util.HashMap<UUID, Integer>();
+    // Prevent repeated reflective tracker updates when a viewer is inside the
+    // profile-preparation radius but EntityTracker has not started tracking yet.
+    private final java.util.Map<UUID, Long> trackerRetryAfter = new java.util.HashMap<UUID, Long>();
     private int nextProfileToken;
     private boolean removed;
 
@@ -430,11 +433,24 @@ public final class NmsNpc {
                 // profile, so explicitly prepare it before forcing tracker resync.
                 sendProfileAdd(viewer, plugin);
             }
-            // Avoid calling EntityTrackerEntry.updatePlayer for every movement
-            // packet once both the client and server agree that the NPC is visible.
-            // Still retry while outside the tracker range so entering it is detected.
-            if (trackerStateMismatch || !trackerTracked) {
-                syncTrackerViewer(viewer, trackerStateMismatch);
+            // EntityTracker must not be poked while the viewer is outside the
+            // actual entity range. The wider profile range only prepares the skin.
+            // Inside the entity range, retry missing tracker membership at a bounded
+            // rate instead of reflecting on every PlayerMoveEvent.
+            if (!inEntityRange(viewer)) {
+                trackerRetryAfter.remove(viewerId);
+                return;
+            }
+            if (trackerTracked) {
+                trackerRetryAfter.remove(viewerId);
+            } else {
+                long now = System.currentTimeMillis();
+                Long retryAt = trackerRetryAfter.get(viewerId);
+                if (trackerStateMismatch || retryAt == null || now >= retryAt.longValue()) {
+                    trackerRetryAfter.put(viewerId, now + 250L);
+                    syncTrackerViewer(viewer, trackerStateMismatch);
+                    if (isTrackerViewer(viewer)) trackerRetryAfter.remove(viewerId);
+                }
             }
         } catch (Exception ex) {
             plugin.getLogger().fine("Could not refresh tracker state for NPC " + profileName
@@ -468,7 +484,14 @@ public final class NmsNpc {
             catch (Exception ignored) { }
         }
         profilePrepared.remove(id);
+        trackerRetryAfter.remove(id);
         removeNameTeam(viewer);
+    }
+
+    /** Cheap pre-filter used by PlayerMoveEvent before any reflective tracker access. */
+    public boolean shouldConsiderViewer(Player viewer) {
+        return viewer != null && viewer.isOnline() && viewer.getWorld().equals(bukkitWorld)
+                && (nearbyViewers.contains(viewer.getUniqueId()) || inProfileRange(viewer));
     }
 
     public void destroy(Player viewer) {

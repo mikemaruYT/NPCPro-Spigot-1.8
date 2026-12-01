@@ -54,6 +54,9 @@ public final class NpcManager implements Listener {
     private final Map<UUID, Integer> entities = new HashMap<UUID, Integer>();
     private final Map<Integer, SkinService.Skin> skins = new HashMap<Integer, SkinService.Skin>();
     private final Map<Integer, Integer> skinTokens = new HashMap<Integer, Integer>();
+    // Bound delayed retries so permanent errors (invalid names, missing API keys,
+    // rejected files) cannot create an endless scheduler loop.
+    private final Map<Integer, Integer> skinRetryCounts = new HashMap<Integer, Integer>();
     private final Map<Integer, String> lastSkinExpressions = new HashMap<Integer, String>();
     private final Map<Integer, String> lastNames = new HashMap<Integer, String>();
     private final Map<Integer, Long> spawnRetryAfter = new HashMap<Integer, Long>();
@@ -269,10 +272,14 @@ public final class NpcManager implements Listener {
         npc.skin = expression == null ? null : expression.trim();
         save();
         lastSkinExpressions.remove(npc.id);
+        skinRetryCounts.remove(npc.id);
         int token = nextSkinToken(npc.id);
+        // Remove the previous texture immediately. If the new lookup fails, the
+        // NPC falls back to the default skin instead of retaining a stale texture.
+        skins.remove(npc.id);
+        rebuild(npc);
         if (npc.skin == null || npc.skin.isEmpty()) {
-            skins.remove(npc.id);
-            rebuild(npc);
+            return;
         } else {
             if (npc.skin.toLowerCase(Locale.ROOT).endsWith(".png") && !npc.skin.startsWith("file:")) {
                 npc.skin = "file:" + npc.skin;
@@ -333,16 +340,7 @@ public final class NpcManager implements Listener {
                         // MineSkin/network failures are often temporary (rate limits,
                         // timeouts or service errors). Retry without blocking the server
                         // thread, and only while this exact skin request is still active.
-                        Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
-                            @Override public void run() {
-                                Integer active = skinTokens.get(npc.id);
-                                if (data.containsKey(npc.id) && active != null
-                                        && active.intValue() == requestToken) {
-                                    lastSkinExpressions.remove(npc.id);
-                                    resolveSkin(npc, requestToken);
-                                }
-                            }
-                        }, 620L);
+                        scheduleSkinRetry(npc, requestToken);
                     }
                 }
             });
@@ -361,19 +359,30 @@ public final class NpcManager implements Listener {
                     // Permit recovery from temporary Mojang/network failures. The
                     // service's negative cache expires after 30 seconds; retry after
                     // a small safety margin and only if this is still the active request.
-                    Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
-                        @Override public void run() {
-                            Integer active = skinTokens.get(npc.id);
-                            if (data.containsKey(npc.id) && active != null
-                                    && active.intValue() == requestToken) {
-                                lastSkinExpressions.remove(npc.id);
-                                resolveSkin(npc, requestToken);
-                            }
-                        }
-                    }, 620L);
+                    scheduleSkinRetry(npc, requestToken);
                 }
             }
         });
+    }
+
+    private void scheduleSkinRetry(final NpcData npc, final int requestToken) {
+        Integer previous = skinRetryCounts.get(npc.id);
+        int retries = previous == null ? 1 : previous.intValue() + 1;
+        if (retries > 3) {
+            plugin.getLogger().warning("Stopped retrying skin lookup for NPC #" + npc.id
+                    + " after 3 retries; check the skin name, PNG, API key, or service response.");
+            return;
+        }
+        skinRetryCounts.put(npc.id, retries);
+        Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
+            @Override public void run() {
+                Integer active = skinTokens.get(npc.id);
+                if (!data.containsKey(npc.id) || active == null
+                        || active.intValue() != requestToken) return;
+                lastSkinExpressions.remove(npc.id);
+                resolveSkin(npc, requestToken);
+            }
+        }, 620L);
     }
 
     public void setEquipment(NpcData npc, int slot, ItemStack item) {
@@ -795,7 +804,7 @@ public final class NpcManager implements Listener {
         }
         Player player = event.getPlayer();
         for (NmsNpc npc : new ArrayList<NmsNpc>(live.values())) {
-            if (npc.world().equals(player.getWorld())) npc.updateViewer(player, plugin);
+            if (npc.shouldConsiderViewer(player)) npc.updateViewer(player, plugin);
             else npc.markOutOfRange(player);
         }
     }

@@ -111,7 +111,7 @@ public final class SkinService {
                 @Override public void run() {
                     Skin result = null;
                     try {
-                        result = uploadPng(file);
+                        result = uploadPngWithRetry(file);
                     } catch (Exception ex) {
                         if (!closed) plugin.getLogger().warning("PNG skin upload failed: " + ex.getMessage());
                     }
@@ -121,6 +121,40 @@ public final class SkinService {
         } catch (RuntimeException rejected) {
             dispatch(callback, null);
         }
+    }
+
+    /** Retries only temporary MineSkin/network failures; permanent 4xx errors stop immediately. */
+    private Skin uploadPngWithRetry(File file) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return uploadPng(file);
+            } catch (Exception ex) {
+                last = ex;
+                String message = ex.getMessage() == null ? "" : ex.getMessage();
+                boolean transientHttp = message.contains("MineSkin HTTP 408")
+                        || message.contains("MineSkin HTTP 425")
+                        || message.contains("MineSkin HTTP 429")
+                        || message.contains("MineSkin HTTP 500")
+                        || message.contains("MineSkin HTTP 502")
+                        || message.contains("MineSkin HTTP 503")
+                        || message.contains("MineSkin HTTP 504")
+                        || message.contains("MineSkin HTTP 520")
+                        || message.contains("MineSkin HTTP 521")
+                        || message.contains("MineSkin HTTP 522")
+                        || message.contains("MineSkin HTTP 523")
+                        || message.contains("MineSkin HTTP 524");
+                boolean transientNetwork = ex instanceof java.io.IOException;
+                if ((!transientHttp && !transientNetwork) || attempt == 2) throw ex;
+                try {
+                    Thread.sleep(attempt == 0 ? 750L : 2000L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+        throw last == null ? new IllegalStateException("PNG skin upload failed") : last;
     }
 
     private Skin uploadPng(File file) throws Exception {
@@ -271,9 +305,13 @@ public final class SkinService {
             } catch (Exception ex) {
                 last = ex;
                 String message = ex.getMessage() == null ? "" : ex.getMessage();
-                boolean transientHttp = message.contains("HTTP 429")
+                boolean transientHttp = message.contains("HTTP 408")
+                        || message.contains("HTTP 425") || message.contains("HTTP 429")
                         || message.contains("HTTP 500") || message.contains("HTTP 502")
-                        || message.contains("HTTP 503") || message.contains("HTTP 504");
+                        || message.contains("HTTP 503") || message.contains("HTTP 504")
+                        || message.contains("HTTP 520") || message.contains("HTTP 521")
+                        || message.contains("HTTP 522") || message.contains("HTTP 523")
+                        || message.contains("HTTP 524");
                 boolean transientNetwork = ex instanceof java.io.IOException;
                 if ((!transientHttp && !transientNetwork) || attempt == 2) throw ex;
                 try {
