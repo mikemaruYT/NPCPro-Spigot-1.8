@@ -45,6 +45,8 @@ public final class NmsNpc {
     // Applying a scoreboard team on every movement causes needless team packets and
     // flicker when another plugin also refreshes the viewer's scoreboard.
     private final Set<UUID> nameTeamViewers = Collections.synchronizedSet(new HashSet<UUID>());
+    // Avoid repeatedly clearing tracker state for far-away viewers on every move.
+    private final Set<UUID> outOfRangeViewers = Collections.synchronizedSet(new HashSet<UUID>());
     private final java.util.Map<UUID, Integer> profileTokens = new java.util.HashMap<UUID, Integer>();
     // Prevent repeated reflective tracker updates when a viewer is inside the
     // profile-preparation radius but EntityTracker has not started tracking yet.
@@ -356,6 +358,7 @@ public final class NmsNpc {
         if (removed || viewer == null || !viewer.isOnline() || !viewer.getWorld().equals(bukkitWorld)
                 || !inProfileRange(viewer)) return;
         UUID viewerId = viewer.getUniqueId();
+        outOfRangeViewers.remove(viewerId);
         // Do not send a player entity outside the effective entity tracking range.
         // The larger profile range is only used to prepare the skin before spawn.
         if (!inEntityRange(viewer)) {
@@ -410,6 +413,7 @@ public final class NmsNpc {
             return;
         }
         UUID viewerId = viewer.getUniqueId();
+        outOfRangeViewers.remove(viewerId);
         boolean cachedTracked = nearbyViewers.contains(viewerId);
         boolean trackerTracked = isTrackerViewer(viewer);
         // The client can discard an entity at a view-distance/chunk boundary while
@@ -477,6 +481,7 @@ public final class NmsNpc {
     public void markOutOfRange(Player viewer) {
         if (viewer == null) return;
         UUID id = viewer.getUniqueId();
+        if (!outOfRangeViewers.add(id)) return;
         try { clearTrackerViewer(viewer); } catch (Exception ignored) { nearbyViewers.remove(id); }
         if (profileEntries.remove(id)) {
             invalidateProfileToken(id);
@@ -508,6 +513,8 @@ public final class NmsNpc {
             catch (Exception ignored) { }
         }
         profilePrepared.remove(id);
+        trackerRetryAfter.remove(id);
+        outOfRangeViewers.remove(id);
         removeNameTeam(viewer);
     }
 
@@ -577,6 +584,8 @@ public final class NmsNpc {
         profileEntries.remove(viewerId);
         profilePrepared.remove(viewerId);
         nameTeamViewers.remove(viewerId);
+        trackerRetryAfter.remove(viewerId);
+        outOfRangeViewers.remove(viewerId);
         invalidateProfileToken(viewerId);
     }
 
@@ -728,6 +737,8 @@ public final class NmsNpc {
         nearbyViewers.clear();
         profileEntries.clear();
         profileTokens.clear();
+        trackerRetryAfter.clear();
+        outOfRangeViewers.clear();
         try {
             // Explicitly untrack first so EntityTracker stops sending packets for a
             // removed NPC even if the server's WorldServer removal path is delayed.
