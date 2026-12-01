@@ -22,6 +22,7 @@ import java.util.Queue;
 /** Isolated Spigot 1.8.8 v1_8_R3 player-entity bridge. */
 public final class NmsNpc {
     private static final String NMS = "net.minecraft.server.v1_8_R3.";
+    private static volatile boolean chunkWatchLookupWarningLogged;
     // Resolve Spigot's effective player tracking range before preparing profile packets.
     private final Object handle;
     private final Object worldHandle;
@@ -47,6 +48,9 @@ public final class NmsNpc {
     private final Set<UUID> nameTeamViewers = Collections.synchronizedSet(new HashSet<UUID>());
     // Avoid repeatedly clearing tracker state for far-away viewers on every move.
     private final Set<UUID> outOfRangeViewers = Collections.synchronizedSet(new HashSet<UUID>());
+    // Tracks the server's per-player chunk watch state for this NPC's chunk.
+    // EntityTrackerEntry in 1.8 can retain a viewer after the client unloads that chunk.
+    private final Set<UUID> chunkWatchers = Collections.synchronizedSet(new HashSet<UUID>());
     private final java.util.Map<UUID, Integer> profileTokens = new java.util.HashMap<UUID, Integer>();
     // Prevent repeated reflective tracker updates when a viewer is inside the
     // profile-preparation radius but EntityTracker has not started tracking yet.
@@ -365,6 +369,14 @@ public final class NmsNpc {
             markOutOfRange(viewer);
             return;
         }
+        if (!isViewerWatchingNpcChunk(viewer)) {
+            chunkWatchers.remove(viewerId);
+            try { clearTrackerViewer(viewer); }
+            catch (Exception ignored) { nearbyViewers.remove(viewerId); }
+            trackerRetryAfter.remove(viewerId);
+            return;
+        }
+        chunkWatchers.add(viewerId);
         // A respawn can clear the client's cached player-info profile. Re-add it
         // before asking EntityTrackerEntry to send the named-player spawn again.
         if (profileEntries.remove(viewerId)) {
@@ -416,11 +428,29 @@ public final class NmsNpc {
         outOfRangeViewers.remove(viewerId);
         boolean cachedTracked = nearbyViewers.contains(viewerId);
         boolean trackerTracked = isTrackerViewer(viewer);
+        // In 1.8, EntityTrackerEntry.updatePlayerEntity() only removes a viewer
+        // when the entity tracking-distance check fails. It does not remove the
+        // viewer merely because PlayerChunkMap stopped watching the NPC's chunk.
+        // The client unloads that chunk and forgets the NPC, while trackedPlayers
+        // can still contain the viewer. Clear that stale membership explicitly.
+        if (!isViewerWatchingNpcChunk(viewer)) {
+            chunkWatchers.remove(viewerId);
+            show(viewer, plugin);
+            if (trackerTracked || cachedTracked) {
+                try { clearTrackerViewer(viewer); }
+                catch (Exception ignored) { nearbyViewers.remove(viewerId); }
+            }
+            trackerRetryAfter.remove(viewerId);
+            return;
+        }
+        // A new chunk-watch session must be treated as a fresh client visibility
+        // session even if the server-side tracker still reports the viewer.
+        boolean enteredChunkWatch = chunkWatchers.add(viewerId);
         // The client can discard an entity at a view-distance/chunk boundary while
         // EntityTrackerEntry still retains its viewer set (or the reverse). Treat
         // either disagreement as a new visibility session and rebuild the profile
         // before the tracker sends another NamedEntitySpawn.
-        boolean trackerStateMismatch = cachedTracked != trackerTracked;
+        boolean trackerStateMismatch = cachedTracked != trackerTracked || enteredChunkWatch;
         if (trackerStateMismatch) {
             profilePrepared.remove(viewerId);
             if (profileEntries.remove(viewerId)) {
@@ -475,6 +505,46 @@ public final class NmsNpc {
                 && Math.abs(location.getZ() - z) <= entityTrackRange;
     }
 
+    /**
+     * Returns whether this viewer is currently subscribed to the NPC's chunk.
+     * Spigot 1.8.8 exposes PlayerChunkMap.a(EntityPlayer, int, int); some forks
+     * retain the descriptive isPlayerWatchingChunk name instead.
+     */
+    private boolean isViewerWatchingNpcChunk(Player viewer) {
+        try {
+            Object playerChunkMap = invoke(worldHandle, "getPlayerChunkMap");
+            Object viewerHandle = invoke(viewer, "getHandle");
+            int chunkX = ((int) Math.floor(x)) >> 4;
+            int chunkZ = ((int) Math.floor(z)) >> 4;
+            Method fallback = null;
+            for (Method method : playerChunkMap.getClass().getMethods()) {
+                Class<?>[] types = method.getParameterTypes();
+                if (types.length != 3 || !types[0].isAssignableFrom(viewerHandle.getClass())
+                        || types[1] != int.class || types[2] != int.class
+                        || (method.getReturnType() != boolean.class && method.getReturnType() != Boolean.class)) {
+                    continue;
+                }
+                if (method.getName().equals("isPlayerWatchingChunk") || method.getName().equals("a")) {
+                    return Boolean.TRUE.equals(method.invoke(playerChunkMap, viewerHandle, chunkX, chunkZ));
+                }
+                if (fallback == null) fallback = method;
+            }
+            if (fallback != null) {
+                return Boolean.TRUE.equals(fallback.invoke(playerChunkMap, viewerHandle, chunkX, chunkZ));
+            }
+            throw new NoSuchMethodException("PlayerChunkMap.isPlayerWatchingChunk(EntityPlayer, int, int)");
+        } catch (Exception ex) {
+            if (!chunkWatchLookupWarningLogged) {
+                chunkWatchLookupWarningLogged = true;
+                Bukkit.getLogger().warning("[NPCPro] Could not inspect PlayerChunkMap watcher state; "
+                        + "chunk-boundary NPC recovery will use the normal tracker path: " + ex.getMessage());
+            }
+            // Do not hide NPCs if a fork changes this internal API. The standard
+            // tracker path remains available as a safe fallback.
+            return true;
+        }
+    }
+
     private boolean inProfileRange(Player viewer) {
         if (viewer == null || !viewer.getWorld().equals(bukkitWorld)) return false;
         Location location = viewer.getLocation();
@@ -487,6 +557,7 @@ public final class NmsNpc {
     public void markOutOfRange(Player viewer) {
         if (viewer == null) return;
         UUID id = viewer.getUniqueId();
+        chunkWatchers.remove(id);
         if (!outOfRangeViewers.add(id)) return;
         try { clearTrackerViewer(viewer); } catch (Exception ignored) { nearbyViewers.remove(id); }
         if (profileEntries.remove(id)) {
@@ -502,12 +573,14 @@ public final class NmsNpc {
     /** Cheap pre-filter used by PlayerMoveEvent before any reflective tracker access. */
     public boolean shouldConsiderViewer(Player viewer) {
         return viewer != null && viewer.isOnline() && viewer.getWorld().equals(bukkitWorld)
-                && (nearbyViewers.contains(viewer.getUniqueId()) || inProfileRange(viewer));
+                && (nearbyViewers.contains(viewer.getUniqueId())
+                    || chunkWatchers.contains(viewer.getUniqueId()) || inProfileRange(viewer));
     }
 
     public void destroy(Player viewer) {
         if (viewer == null) return;
         UUID id = viewer.getUniqueId();
+        chunkWatchers.remove(id);
         if (!viewer.isOnline()) {
             forgetViewer(id);
             return;
@@ -567,6 +640,7 @@ public final class NmsNpc {
 
     private void refreshTrackedViewers() {
         nearbyViewers.clear();
+        chunkWatchers.clear();
         try {
             Object entry = trackerEntry();
             Object tracked = getField(entry, "trackedPlayers");
@@ -577,6 +651,7 @@ public final class NmsNpc {
                 try {
                     Object viewerHandle = invoke(viewer, "getHandle");
                     if (trackedPlayers.contains(viewerHandle)) nearbyViewers.add(viewer.getUniqueId());
+                    if (isViewerWatchingNpcChunk(viewer)) chunkWatchers.add(viewer.getUniqueId());
                 } catch (Exception ignored) { }
             }
         } catch (Exception ex) {
@@ -587,6 +662,7 @@ public final class NmsNpc {
 
     public void forgetViewer(UUID viewerId) {
         nearbyViewers.remove(viewerId);
+        chunkWatchers.remove(viewerId);
         profileEntries.remove(viewerId);
         profilePrepared.remove(viewerId);
         nameTeamViewers.remove(viewerId);
@@ -745,6 +821,7 @@ public final class NmsNpc {
         profileTokens.clear();
         trackerRetryAfter.clear();
         outOfRangeViewers.clear();
+        chunkWatchers.clear();
         try {
             // Explicitly untrack first so EntityTracker stops sending packets for a
             // removed NPC even if the server's WorldServer removal path is delayed.
