@@ -765,10 +765,20 @@ public final class NpcManager implements Listener {
     public void onMove(PlayerMoveEvent event) {
         Location from = event.getFrom();
         Location to = event.getTo();
-        if (to == null || (from.getWorld().equals(to.getWorld())
+        if (to == null) return;
+        boolean sameWorld = from.getWorld().equals(to.getWorld());
+        if (sameWorld
                 && from.getBlockX() == to.getBlockX()
                 && from.getBlockY() == to.getBlockY()
-                && from.getBlockZ() == to.getBlockZ())) return;
+                && from.getBlockZ() == to.getBlockZ()) {
+            // Tracking boundaries and client chunk visibility do not always change
+            // on exact block boundaries. Reconcile after meaningful sub-block
+            // movement too, while ignoring tiny position/rotation-only updates.
+            double dx = to.getX() - from.getX();
+            double dy = to.getY() - from.getY();
+            double dz = to.getZ() - from.getZ();
+            if (dx * dx + dy * dy + dz * dz < 0.25D) return;
+        }
         Player player = event.getPlayer();
         for (NmsNpc npc : new ArrayList<NmsNpc>(live.values())) {
             if (npc.world().equals(player.getWorld())) npc.updateViewer(player, plugin);
