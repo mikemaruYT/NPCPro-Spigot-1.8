@@ -109,6 +109,18 @@ public final class NpcManager implements Listener {
                 for (NmsNpc npc : live.values()) npc.freezeMotion();
             }
         }, 1L, 5L);
+        // PlayerMoveEvent can run before 1.8's PlayerChunkMap finishes updating its
+        // watcher list. Reconcile nearby viewers periodically so a player who stops
+        // immediately after crossing a chunk-view boundary is still corrected.
+        Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            @Override public void run() {
+                for (NmsNpc npc : new ArrayList<NmsNpc>(live.values())) {
+                    for (Player viewer : new ArrayList<Player>(npc.world().getPlayers())) {
+                        if (npc.shouldConsiderViewer(viewer)) npc.updateViewer(viewer, plugin);
+                    }
+                }
+            }
+        }, 10L, 10L);
     }
 
     public Collection<NpcData> all() {
