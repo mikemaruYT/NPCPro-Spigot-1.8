@@ -442,6 +442,12 @@ public final class NmsNpc {
             // Inside the entity range, retry missing tracker membership at a bounded
             // rate instead of reflecting on every PlayerMoveEvent.
             if (!inEntityRange(viewer)) {
+                // A stale tracker entry must not survive beyond the entity range,
+                // but keep the prepared profile so skin data is ready on approach.
+                if (trackerTracked) {
+                    try { clearTrackerViewer(viewer); }
+                    catch (Exception ignored) { nearbyViewers.remove(viewerId); }
+                }
                 trackerRetryAfter.remove(viewerId);
                 return;
             }
