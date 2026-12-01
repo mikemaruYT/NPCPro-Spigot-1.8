@@ -311,7 +311,7 @@ public final class NmsNpc {
                     try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
                     catch (Exception ignored) { }
                 }
-            }, 1L);
+            }, 40L);
         } catch (Exception ex) {
             nearbyViewers.remove(viewerId);
             profileEntries.remove(viewerId);
@@ -353,6 +353,12 @@ public final class NmsNpc {
         if (removed || viewer == null || !viewer.isOnline() || !viewer.getWorld().equals(bukkitWorld)
                 || !inProfileRange(viewer)) return;
         UUID viewerId = viewer.getUniqueId();
+        // Do not send a player entity outside the effective entity tracking range.
+        // The larger profile range is only used to prepare the skin before spawn.
+        if (!inEntityRange(viewer)) {
+            markOutOfRange(viewer);
+            return;
+        }
         // A respawn can clear the client's cached player-info profile. Re-add it
         // before asking EntityTrackerEntry to send the named-player spawn again.
         if (profileEntries.remove(viewerId)) {
@@ -401,13 +407,30 @@ public final class NmsNpc {
             return;
         }
         UUID viewerId = viewer.getUniqueId();
-        // A client may have discarded a player NPC while EntityTracker still
-        // believes it is tracked (especially after crossing view-distance/chunk
-        // boundaries). Force a clear + updatePlayer on the first return pass.
-        boolean returning = !nearbyViewers.contains(viewerId);
+        boolean cachedTracked = nearbyViewers.contains(viewerId);
+        boolean trackerTracked = isTrackerViewer(viewer);
+        // The client can discard an entity at a view-distance/chunk boundary while
+        // EntityTrackerEntry still retains its viewer set (or the reverse). Treat
+        // either disagreement as a new visibility session and rebuild the profile
+        // before the tracker sends another NamedEntitySpawn.
+        boolean trackerStateMismatch = cachedTracked != trackerTracked;
+        if (trackerStateMismatch) {
+            profilePrepared.remove(viewerId);
+            if (profileEntries.remove(viewerId)) {
+                invalidateProfileToken(viewerId);
+                try { send(viewer, playerInfoPacket(handle, "REMOVE_PLAYER")); }
+                catch (Exception ignored) { }
+            }
+        }
         show(viewer, plugin);
         try {
-            syncTrackerViewer(viewer, returning);
+            if (trackerStateMismatch && trackerTracked) {
+                // show() normally skips ADD_PLAYER when the tracker says this viewer
+                // is already present. The client may nevertheless have lost its
+                // profile, so explicitly prepare it before forcing tracker resync.
+                sendProfileAdd(viewer, plugin);
+            }
+            syncTrackerViewer(viewer, trackerStateMismatch);
         } catch (Exception ex) {
             plugin.getLogger().fine("Could not refresh tracker state for NPC " + profileName
                     + " and " + viewer.getName() + ": " + ex.getMessage());
