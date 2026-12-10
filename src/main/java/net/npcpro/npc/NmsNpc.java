@@ -464,12 +464,6 @@ public final class NmsNpc {
         }
         show(viewer, plugin);
         try {
-            if (trackerStateMismatch && trackerTracked) {
-                // show() normally skips ADD_PLAYER when the tracker says this viewer
-                // is already present. The client may nevertheless have lost its
-                // profile, so explicitly prepare it before forcing tracker resync.
-                sendProfileAdd(viewer, plugin);
-            }
             // EntityTracker must not be poked while the viewer is outside the
             // actual entity range. The wider profile range only prepares the skin.
             // Inside the entity range, retry missing tracker membership at a bounded
@@ -485,6 +479,13 @@ public final class NmsNpc {
                 return;
             }
             if (trackerTracked) {
+                if (trackerStateMismatch) {
+                    // The client may have unloaded the NPC while EntityTrackerEntry
+                    // still retained this viewer. Restore the tab profile first, then
+                    // clear/update the tracker entry so it sends a fresh spawn packet.
+                    sendProfileAdd(viewer, plugin);
+                    syncTrackerViewer(viewer, true);
+                }
                 trackerRetryAfter.remove(viewerId);
             } else {
                 long now = System.currentTimeMillis();
