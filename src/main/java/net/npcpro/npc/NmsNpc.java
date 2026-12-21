@@ -27,6 +27,7 @@ public final class NmsNpc {
     private final Object handle;
     private final Object worldHandle;
     private final Object dummyNetworkManager;
+    private final Field[] dummyQueueFields;
     private final org.bukkit.World bukkitWorld;
     private final String profileName;
     private final String teamName;
@@ -67,6 +68,7 @@ public final class NmsNpc {
         this.handle = entity;
         this.worldHandle = world;
         this.dummyNetworkManager = dummyNetworkManager;
+        this.dummyQueueFields = findDummyQueueFields(dummyNetworkManager.getClass());
         this.profileName = profileName;
         this.bukkitWorld = location.getWorld();
         this.x = location.getX();
@@ -710,20 +712,30 @@ public final class NmsNpc {
         clearDummyPackets();
     }
 
-    private void clearDummyPackets() {
-        // NetworkManager has more than one packet queue in this NMS revision.
-        // Clear every queue field rather than depending on an obfuscated field name.
-        Class<?> type = dummyNetworkManager.getClass();
-        while (type != null) {
-            for (Field field : type.getDeclaredFields()) {
+    private static Field[] findDummyQueueFields(Class<?> type) {
+        java.util.List<Field> fields = new java.util.ArrayList<Field>();
+        Class<?> current = type;
+        while (current != null) {
+            for (Field field : current.getDeclaredFields()) {
                 if (!Queue.class.isAssignableFrom(field.getType())) continue;
                 try {
                     field.setAccessible(true);
-                    Object value = field.get(dummyNetworkManager);
-                    if (value instanceof Queue) ((Queue<?>) value).clear();
+                    fields.add(field);
                 } catch (Exception ignored) { }
             }
-            type = type.getSuperclass();
+            current = current.getSuperclass();
+        }
+        return fields.toArray(new Field[fields.size()]);
+    }
+
+    private void clearDummyPackets() {
+        // The dummy NetworkManager is stationary. Cache its queue fields once
+        // instead of repeating reflective class scans every five ticks per NPC.
+        for (Field field : dummyQueueFields) {
+            try {
+                Object value = field.get(dummyNetworkManager);
+                if (value instanceof Queue) ((Queue<?>) value).clear();
+            } catch (Exception ignored) { }
         }
     }
 
